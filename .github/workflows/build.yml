@@ -54,9 +54,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mapfile -d '' APKS < <(find build/outputs/apk -name '*.apk' -print0)
-          if [ ${#APKS[@]} -eq 0 ]; then echo "APK not found"; exit 1; fi
-          gh release create "build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" "${APKS[@]}" \
+          mkdir -p /tmp/apk
+          n=0
+          while IFS= read -r -d '' f; do
+            n=$((n+1))
+            cp "$f" "/tmp/apk/Homescreen-${GITHUB_RUN_NUMBER}-${n}.apk"
+          done < <(find build/outputs/apk -name '*.apk' -print0)
+          if [ "$n" -eq 0 ]; then echo "APK not found"; exit 1; fi
+          ls -l /tmp/apk
+          gh release create "build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" /tmp/apk/*.apk \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Build ${GITHUB_RUN_NUMBER}" --notes "APK build"
-            
