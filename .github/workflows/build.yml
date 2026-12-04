@@ -1,0 +1,62 @@
+name: Build APK
+on: [push, workflow_dispatch]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract zip
+        run: |
+          if [ "$(ls ./*.zip | wc -l)" -ne 1 ]; then echo "Keep exactly one zip in the repo"; exit 1; fi
+          mkdir -p /tmp/src && unzip -q ./*.zip -d /tmp/src
+          ROOT=$(find /tmp/src -name 'settings.gradle*' -printf '%d %h\n' | sort -n | head -n 1 | cut -d' ' -f2-)
+          if [ -z "$ROOT" ]; then echo "settings.gradle not found in zip"; exit 1; fi
+          cp -a "$ROOT"/. .
+
+      - name: Download large libraries from Lawnchair
+        run: |
+          git clone --depth 1 --branch v15.0.0-beta3.0 --filter=blob:none --sparse https://github.com/LawnchairLauncher/lawnchair /tmp/up
+          git -C /tmp/up sparse-checkout set --no-cone '/prebuilts/' '!/prebuilts/libs/seeder.jar' '!/prebuilts/libs/QuickstepResLib.jar' '!/prebuilts/libs/framework-12l.jar'
+          mkdir -p prebuilts && cp -rn /tmp/up/prebuilts/. prebuilts/
+
+      - name: Add swap and Gradle memory
+        run: |
+          sudo fallocate -l 8G /extra.swap
+          sudo chmod 600 /extra.swap
+          sudo mkswap /extra.swap
+          sudo swapon /extra.swap
+          mkdir -p ~/.gradle
+          echo "org.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" >> ~/.gradle/gradle.properties
+          echo "org.gradle.workers.max=2" >> ~/.gradle/gradle.properties
+          free -h
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Build APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleLawnWithQuickstepGithubRelease --no-daemon --no-build-cache --no-configuration-cache --stacktrace
+
+      - name: Upload APK to Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mapfile -d '' APKS < <(find build/outputs/apk -name '*.apk' -print0)
+          if [ ${#APKS[@]} -eq 0 ]; then echo "APK not found"; exit 1; fi
+          gh release create "build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" "${APKS[@]}" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Build ${GITHUB_RUN_NUMBER}" --notes "APK build"
+            
